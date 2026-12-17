@@ -11,6 +11,7 @@ noconsole = noconsole_str == '1'
 onedir = os.getenv('DECKY_ONEDIR', '0') == '1'
 repo = os.getenv('DECKY_REPO', 'SteamDeckHomebrew/decky-loader')
 branch = os.getenv('DECKY_BRANCH', 'main')
+pr = os.getenv('DECKY_PR', None)
 with open('build_config.py', 'w') as f:
     f.write(f"""
 import os
@@ -19,6 +20,8 @@ os.environ['DECKY_PACKAGED_BUILD'] = '1'
 # Build info
 os.environ['DECKY_REPO'] = {repr(repo)}
 os.environ['DECKY_BRANCH'] = {repr(branch)}
+if {repr(pr)} != '':
+    os.environ['DECKY_PR'] = {repr(pr)}
 
 # Windows-specific
 os.environ['DECKY_NOCONSOLE'] = {repr(noconsole_str)}

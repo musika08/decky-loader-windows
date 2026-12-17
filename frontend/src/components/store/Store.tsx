@@ -1,4 +1,5 @@
 import {
+  DialogButton,
   Dropdown,
   DropdownOption,
   Focusable,
@@ -7,14 +8,22 @@ import {
   Tabs,
   TextField,
   ToggleField,
-  findModule,
+  tabsClasses,
 } from '@decky/ui';
 import { Dispatch, FC, SetStateAction, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import logo from '../../../assets/plugin_store.png';
 import Logger from '../../logger';
-import { SortDirections, SortOptions, Store, StorePlugin, getPluginList, getStore } from '../../store';
+import {
+  SortDirections,
+  SortOptions,
+  Store,
+  StorePlugin,
+  StoreRequestError,
+  getPluginList,
+  getStore,
+} from '../../store';
 import { useSetting } from '../../utils/hooks/useSetting';
 import { useDeckyState } from '../DeckyState';
 import ExternalLink from '../ExternalLink';
@@ -31,10 +40,6 @@ const windowsCompatSortData: [StoreSortOption, SortDirections] = [WINDOWS_COMPAT
 const StorePage: FC<{}> = () => {
   const [currentTabRoute, setCurrentTabRoute] = useState<string>('browse');
   const [pluginCount, setPluginCount] = useState<number | null>(null);
-  const { TabCount } = findModule((m) => {
-    if (m?.TabCount && m?.TabTitle) return true;
-    return false;
-  });
 
   const { t } = useTranslation();
 
@@ -57,7 +62,7 @@ const StorePage: FC<{}> = () => {
               title: t('Store.store_tabs.title'),
               content: <BrowseTab setPluginCount={setPluginCount} />,
               id: 'browse',
-              renderTabAddon: () => <span className={TabCount}>{pluginCount}</span>,
+              renderTabAddon: () => <span className={tabsClasses.TabCount}>{pluginCount}</span>,
             },
             {
               title: t('Store.store_tabs.about'),
@@ -110,26 +115,40 @@ const BrowseTab: FC<{ setPluginCount: Dispatch<SetStateAction<number | null>> }>
   // const [selectedFilter, setFilter] = useState<number>(filterOptions[0].data);
   const [searchFieldValue, setSearchValue] = useState<string>('');
   const [pluginList, setPluginList] = useState<StorePlugin[] | null>(null);
+  const [loadError, setLoadError] = useState<Error | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
   const [isTesting, setIsTesting] = useState<boolean>(false);
 
   useEffect(() => {
+    const controller = new AbortController();
+    setPluginList(null);
+    setPluginCount(null);
+    setLoadError(null);
     (async () => {
-      const [sortBy, sortDirection] = selectedSort;
-      let res: StorePlugin[];
-      if (sortBy === WINDOWS_COMPAT_SORT) {
-        // fetch A to Z, then stable-sort by tier so each tier stays alphabetical
-        res = await getPluginList(SortOptions.name, SortDirections.ascending);
-        res = res
-          .map((plugin, index) => ({ plugin, index, rank: windowsCompatRank(plugin.name, plugin.id) }))
-          .sort((a, b) => a.rank - b.rank || a.index - b.index)
-          .map(({ plugin }) => plugin);
-      } else {
-        res = await getPluginList(sortBy, sortDirection);
+      try {
+        const [sortBy, sortDirection] = selectedSort;
+        let res: StorePlugin[];
+        if (sortBy === WINDOWS_COMPAT_SORT) {
+          // fetch A to Z, then stable-sort by tier so each tier stays alphabetical
+          res = await getPluginList(SortOptions.name, SortDirections.ascending, controller.signal);
+          res = res
+            .map((plugin, index) => ({ plugin, index, rank: windowsCompatRank(plugin.name, plugin.id) }))
+            .sort((a, b) => a.rank - b.rank || a.index - b.index)
+            .map(({ plugin }) => plugin);
+        } else {
+          res = await getPluginList(sortBy, sortDirection, controller.signal);
+        }
+        if (controller.signal.aborted) return;
+        logger.debug('got data!', res);
+        setPluginList(res);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        logger.error('Failed to load the plugin store', error);
+        setLoadError(error instanceof Error ? error : new Error(String(error)));
       }
-      logger.debug('got data!', res);
-      setPluginList(res);
     })();
-  }, [selectedSort]);
+    return () => controller.abort();
+  }, [selectedSort, retryCount, setPluginCount]);
 
   const visiblePlugins = useMemo(
     () =>
@@ -145,9 +164,13 @@ const BrowseTab: FC<{ setPluginCount: Dispatch<SetStateAction<number | null>> }>
 
   useEffect(() => {
     (async () => {
-      const storeRes = await getStore();
-      logger.debug(`store is ${storeRes}, isTesting is ${storeRes === Store.Testing}`);
-      setIsTesting(storeRes === Store.Testing);
+      try {
+        const storeRes = await getStore();
+        logger.debug(`store is ${storeRes}, isTesting is ${storeRes === Store.Testing}`);
+        setIsTesting(storeRes === Store.Testing);
+      } catch (error) {
+        logger.error('Failed to read the store channel', error);
+      }
     })();
   }, []);
 
@@ -278,7 +301,16 @@ const BrowseTab: FC<{ setPluginCount: Dispatch<SetStateAction<number | null>> }>
         </div>
       )}
       <div>
-        {!visiblePlugins ? (
+        {loadError ? (
+          <div role="alert" style={{ padding: '20px', textAlign: 'center' }}>
+            <p>
+              {loadError instanceof StoreRequestError && loadError.status === 426
+                ? t('Store.errors.update_required')
+                : t('Store.errors.load_failed')}
+            </p>
+            <DialogButton onClick={() => setRetryCount((count) => count + 1)}>{t('Store.retry')}</DialogButton>
+          </div>
+        ) : !visiblePlugins ? (
           <div style={{ height: '100%' }}>
             <SteamSpinner background="transparent" />
           </div>

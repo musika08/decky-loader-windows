@@ -20,6 +20,11 @@ class FakeUpdater:
         pass
 
 
+class FakeInstrumentation:
+    def set_tab(self, tab: Any) -> None:
+        pass
+
+
 def _manager(main: Any) -> Any:
     pm = main.PluginManager.__new__(main.PluginManager)
     pm.reinject = True
@@ -28,6 +33,7 @@ def _manager(main: Any) -> Any:
     pm.frontend_loaded_since = None
     pm.js_ctx_tab = None
     pm.updater = FakeUpdater()
+    pm.instrumentation = FakeInstrumentation()
     return pm
 
 
